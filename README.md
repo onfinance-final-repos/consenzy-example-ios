@@ -2,10 +2,13 @@
 
 [![CI](https://github.com/never2average/consenzy-example-ios/actions/workflows/ci.yml/badge.svg)](https://github.com/never2average/consenzy-example-ios/actions/workflows/ci.yml)
 
-An example iOS app for the [Consenzy](https://consenzy.onfinance.ai) DPDP consent SDK (`OnFinanceConsenzy` and
-`OnFinanceConsenzyUI`). It shows the journeys a bank or fintech app needs under India's Digital Personal Data
-Protection Act: consent collection, checking consent before using data, a preferences centre, Data Principal rights
-requests, and guardian consent for a minor.
+An example iOS app for the [Consenzy](https://consenzy.onfinance.ai) DPDP consent SDK (`OnFinanceConsenzy`). It is a
+realistic retail-finance app (home balance, quick actions, offers, a privacy centre, a profile), themed to whichever
+demo organisation it is connected to, with consent woven in where a real app would ask for it under India's Digital
+Personal Data Protection Act: consent collection, checking consent before using data, a preferences centre, Data
+Principal rights requests, and guardian consent for a minor. The banking data is fake and lives in the app; consent,
+preferences and rights requests go to Consenzy. The React Native, Flutter and Android example apps show the same
+screens, copy and colours.
 
 It runs with **zero setup**: the default in-app demo mode answers every call in memory with synthetic data, while the
 real SDK code (request building, token handling, retries, idempotency keys, error decoding) runs unchanged over a fake
@@ -16,21 +19,24 @@ to see the real token flow, or point that server at your own Consenzy organisati
 
 | # | Journey | What it shows | Source |
 |---|---|---|---|
-| 0 | Sign in, home, logout | Pick the backend mode and a demo customer; the backend mints a `cps_…` session; `me()` shows `acting_as` and capabilities; logout revokes the token | [`SignInView.swift`](App/Screens/SignInView.swift), [`HomeView.swift`](App/Screens/HomeView.swift), [`AppState.swift`](App/AppState.swift) |
-| 1 | Consent collection | `currentNotice(language:)` in English / Hindi, and Tamil to show the English fallback; the itemised notice (title, body, each purpose with description, data categories, retention); purposes all off by default; `giveConsent(noticeId:purposeIds:idempotencyKey:)` for only the ticked purposes; the drop-in `ConsentSheet` | [`ConsentCollectionView.swift`](App/Screens/ConsentCollectionView.swift) |
-| 2 | Check consent before use | "Send me offers" asks the backend (`POST /consent-check`, which calls `POST /v1/consents/check` with the org key) for `marketing` and proceeds only when `allowed`; shows `consent_id`, `ledger_event_id` and `ledger_hash` as evidence; fails closed on errors | [`ConsentCheckView.swift`](App/Screens/ConsentCheckView.swift), [`SessionServerClient.swift`](App/Backend/SessionServerClient.swift) |
-| 3 | Preferences centre | `listConsents(activeOnly: true)`; Withdraw with a confirmation and optional reason via `withdrawConsent(id:reason:)`; the drop-in `ConsentManagerView` | [`PreferencesView.swift`](App/Screens/PreferencesView.swift) |
-| 4 | Rights requests | `fileDataRequest(_:)` with typed `.access(AccessDetails)`, `.correction(CorrectionDetails)`, `.erasure(ErasureDetails)`, `.grievance(GrievanceDetails)`; status tracking with `listDataRequests()` (status, channel including the seeded request that arrived on WhatsApp, due date, refresh); the drop-in `RightsRequestForm` | [`RightsRequestsView.swift`](App/Screens/RightsRequestsView.swift) |
-| 5 | Guardian consent and nominee | For the minor `CUST-DEMO-CHILD-7`: a `data_principal` session's grant is refused (`ConsentAPIError.isGuardianRequired`, DPDP s.9), then a guardian session (`acting_as=guardian`) records consent; a nominee via `.nomination(NominationDetails)` (s.14) | [`GuardianConsentView.swift`](App/Screens/GuardianConsentView.swift) |
+| 0 | Branding, sign in, logout | `GET /organization` (`{"slug","name","re_type"}`) picks the colours, tagline, logo initials and banking content (Bank, NBFC, Insurer, AMC, Payments; "Demo Bank" in in-app demo mode or if the call fails); pick a demo customer, the backend mints a `cps_…` session; the minor chooses "as child" or "as parent or guardian"; in session server mode "Open an account" checks the details on the device, sends `POST /signup` and signs the new customer in ([`SignUpView.swift`](App/Screens/SignUpView.swift)); Profile → Session details shows `acting_as`, capabilities and expiry from `me()`; Log out revokes the token | [`SignInView.swift`](App/Screens/SignInView.swift), [`ProfileView.swift`](App/Screens/ProfileView.swift), [`AppState.swift`](App/AppState.swift), [`Branding.swift`](App/Model/Branding.swift) |
+| 1 | Consent collection | First run (no consents of any status yet): `currentNotice(language:)` in English / Hindi, one card per purpose (description, data categories, retention) with a switch that starts off; `giveConsent(noticeId:purposeIds:idempotencyKey:)` for only the purposes switched on; "Not now" records nothing | [`FirstRunConsentView.swift`](App/Screens/FirstRunConsentView.swift) |
+| 2 | Check consent before use | Home's offers nudge and the Offers tab ask the backend (`POST /consent-check` → `POST /v1/consents/check` with the org key) for `marketing` and show personalised offers only when `allowed`, with the `ledger_hash` as evidence; errors fail closed; "Turn on" grants `marketing` only | [`HomeView.swift`](App/Screens/HomeView.swift), [`OffersView.swift`](App/Screens/OffersView.swift), [`PrivacyContent.swift`](App/Model/PrivacyContent.swift) |
+| 3 | Preferences centre | Privacy → Your consents: one switch per purpose from `listConsents(activeOnly: true)`; on → `giveConsent`, off → confirmation with an optional reason → `withdrawConsent(id:reason:)` | [`PrivacyView.swift`](App/Screens/PrivacyView.swift) |
+| 4 | Rights requests | Privacy → Your rights: `fileDataRequest(_:)` with typed `.access`, `.correction`, `.erasure`, `.grievance` and `.nomination` details; My requests: `listDataRequests()` with status, channel (including the seeded request that arrived on WhatsApp) and due date, pull to refresh | [`RightsRequestSheet.swift`](App/Screens/RightsRequestSheet.swift), [`PrivacyView.swift`](App/Screens/PrivacyView.swift) |
+| 5 | Guardian consent | For the minor `CUST-DEMO-CHILD-7`: signed in as the child, the first-run screen explains that a parent or guardian must consent (a grant is refused with `ConsentAPIError.isGuardianRequired`, DPDP s.9); signed in as parent or guardian (`acting_as=guardian`) the same screens record consent for the child | [`FirstRunConsentView.swift`](App/Screens/FirstRunConsentView.swift), [`HomeView.swift`](App/Screens/HomeView.swift) |
 
 Supporting code:
 
 | What | Source |
 |---|---|
 | Session token provider: mint through the backend, build `ConsentSession(baseURL:sessionProvider:urlSession:)`, re-mint after a 401 | [`App/Backend/ConsentSessionFactory.swift`](App/Backend/ConsentSessionFactory.swift) |
-| Client for the app's own backend (`/session`, `/consent-check`, `/demo-customers`) | [`App/Backend/SessionServerClient.swift`](App/Backend/SessionServerClient.swift) |
+| Client for the app's own backend (`/session`, `/consent-check`, `/demo-customers`, `/organization`, `/signup`) | [`App/Backend/SessionServerClient.swift`](App/Backend/SessionServerClient.swift) |
+| Fake banking content per `re_type`, rupee formatting, branding | [`App/Model/BankingContent.swift`](App/Model/BankingContent.swift), [`App/Model/Branding.swift`](App/Model/Branding.swift), [`App/UI/Theme.swift`](App/UI/Theme.swift) |
 | In-app demo (demo only): fake transport and in-memory backend | [`App/Demo/DemoURLProtocol.swift`](App/Demo/DemoURLProtocol.swift), [`App/Demo/DemoBackend.swift`](App/Demo/DemoBackend.swift), [`App/Demo/DemoFixtures.swift`](App/Demo/DemoFixtures.swift), [`App/Resources/demo-fixtures.json`](App/Resources/demo-fixtures.json) |
-| Unit tests for every journey | [`Tests/JourneyTests.swift`](Tests/JourneyTests.swift) |
+| Unit tests: every journey through the SDK, plus the content tables and form logic | [`Tests/JourneyTests.swift`](Tests/JourneyTests.swift), [`Tests/ContentTests.swift`](Tests/ContentTests.swift) |
+
+Every call to the session server carries `X-Consenzy-App: ios`. A session server with a key for this app (its `app_keys`) mints with it, so sessions, consents and rights requests from this app record its registered Consenzy application; without one the organisation's key is used.
 
 ## Run it
 
@@ -52,9 +58,23 @@ xcodebuild test -project ConsenzyExample.xcodeproj -scheme ConsenzyExample \
 
 (Use any iPhone simulator from `xcrun simctl list devices available`.)
 
+### Choosing the backend
+
+The backend mode and session server URL live in **Developer settings** (the gear at the bottom of the sign-in screen).
+The app starts in **Session server** mode when a default URL was given at build time, otherwise in **In-app demo**:
+
+```bash
+xcodebuild build ... CONSENZY_SESSION_SERVER_URL=https://sessions.example.com/o/onfi-demo-bank
+```
+
+(`CONSENZY_SESSION_SERVER_URL` is a build setting in [`project.yml`](project.yml), empty by default, that fills the
+`ConsenzySessionServerURL` key in [`Support/Info.plist`](Support/Info.plist). A launch argument
+`-ConsenzySessionServerURL <url>` overrides it.) Changing the mode or URL and tapping **Connect** reloads the customers
+and the branding.
+
 ### Mode 1: in-app demo (default, no setup)
 
-Launch the app, keep **In-app demo**, choose a customer and sign in:
+Launch the app, choose a customer and sign in:
 
 - `CUST-DEMO-0001`, Asha, an adult with an erasure request that "arrived on WhatsApp".
 - `CUST-DEMO-CHILD-7`, Kabir, 12, whose consent only a verified guardian can give.
@@ -78,8 +98,9 @@ cd consenzy-example-session-server
 npm ci && npm start                  # demo mode on http://localhost:8787
 ```
 
-In the app choose **Session server**, keep `http://localhost:8787` (the simulator shares the Mac's localhost) and sign
-in. The app now calls `POST /session` and `POST /consent-check` on the server, and the SDK talks to the `base_url` the
+In the app open **Developer settings**, choose **Session server**, keep `http://localhost:8787` (the simulator shares the
+Mac's localhost), tap **Connect** and sign in. With a multi-organisation server, use an organisation's URL
+(`…/o/<slug>`): the app brands itself from that organisation's `GET /organization`. The app now calls `POST /session` and `POST /consent-check` on the server, and the SDK talks to the `base_url` the
 server returns (the server's own mock `/v1/me` API in demo mode).
 
 The SDK accepts any base URL, but iOS App Transport Security blocks plain HTTP, so
@@ -89,7 +110,7 @@ local network names; everything else, including any real Consenzy deployment, mu
 ### Mode 3: a real Consenzy organisation
 
 Run the session server in live mode (see its README): in the Consenzy portal register the app under
-**Configuration → Applications**, issue the backend an API key with the `sessions:mint` and `consents:check` scopes,
+**Configuration → Applications**, issue the backend an API key with the `sessions:mint`, `consents:check`, `consents:write`, `requests:read`, `requests:write` and `config:write` scopes (a principal session gets only what its minting key holds),
 create principals for the external references you want to test, and start the server with
 
 ```bash

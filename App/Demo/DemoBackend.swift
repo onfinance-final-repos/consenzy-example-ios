@@ -4,7 +4,7 @@
 // real Consenzy SDK run exactly the code paths they run against real servers:
 //
 //   1. The example session server (https://github.com/never2average/consenzy-example-session-server):
-//        GET  /demo-customers, POST /session, POST /consent-check
+//        GET  /demo-customers, GET /organization, POST /session, POST /consent-check
 //      In a real deployment this is YOUR backend: it holds the org API key and mints `cps_…` session tokens.
 //   2. The Consenzy principal API that the SDK calls with those tokens: /v1/me/*
 //
@@ -26,6 +26,8 @@ final class DemoBackend: @unchecked Sendable {
     static let requestTypes = ["access", "correction", "completion", "updating", "erasure", "grievance", "nomination"]
     static let guardianRequired =
         "this principal acts through a guardian: the session must be minted with acting_as=guardian (s.9)"
+    /// `GET /organization` in demo mode, as the session server answers it.
+    static var organization: [String: Any] { ["slug": "demo", "name": "Demo Bank", "re_type": "Bank"] }
 
     /// The app-wide demo backend. Its state lives until the app is killed, like the session server's memory.
     static let shared = DemoBackend()
@@ -87,6 +89,8 @@ final class DemoBackend: @unchecked Sendable {
         switch (method, path) {
         case ("GET", "/healthz"):
             return json(["ok": true, "mode": "demo"])
+        case ("GET", "/organization"):
+            return json(Self.organization)
         case ("GET", "/demo-customers"):
             return json(array: fixtures.principals.map { p -> [String: Any] in
                 ["external_ref": p.externalRef, "label": p.label, "acts_through_guardian": p.actsThroughGuardian]
@@ -95,6 +99,9 @@ final class DemoBackend: @unchecked Sendable {
             return mintRoute(body)
         case ("POST", "/consent-check"):
             return checkRoute(body)
+        case ("POST", "/signup"):
+            // The sign-in screen offers "Open an account" only in session server mode.
+            return detail(404, "the in-app demo cannot open accounts; use a session server")
         default:
             break
         }
