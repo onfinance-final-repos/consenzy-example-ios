@@ -32,6 +32,10 @@ targets:
         INFOPLIST_FILE: Support/Info.plist
         TARGETED_DEVICE_FAMILY: "1"
         ENABLE_PREVIEWS: YES
+        # Default session server URL, read from Info.plist (ConsenzySessionServerURL). Empty: the app starts in
+        # In-app demo mode. Set it to start in Session server mode, e.g.
+        #   xcodebuild ... CONSENZY_SESSION_SERVER_URL=https://sessions.example.com/o/onfi-demo-bank
+        CONSENZY_SESSION_SERVER_URL: ""
     dependencies:
       - package: OnFinanceConsenzy
         product: OnFinanceConsenzy

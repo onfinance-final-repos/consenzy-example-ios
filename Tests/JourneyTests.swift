@@ -1,5 +1,7 @@
 // The example's journeys, end to end through the real SDK (`ConsentSession`) against the in-app demo backend over the
 // fake HTTP transport (`DemoURLProtocol`). Each test gets its own `DemoBackend`, so state never leaks between tests.
+// The screens' own flows (first-run gating, the marketing switch, the rights forms) run through `AppState`,
+// `MarketingConsent` and `RightsFormInput` here too.
 
 import OnFinanceConsenzy
 import XCTest
@@ -44,6 +46,16 @@ final class JourneyTests: XCTestCase {
 
     private func purposeId(_ notice: Notice, _ code: String) -> UUID {
         notice.purposes.first { $0.code == code }!.id
+    }
+
+    /// The child's grant asks for product analytics only.
+    private func analyticsOnly(_ notice: Notice) -> [UUID] {
+        [purposeId(notice, "analytics")]
+    }
+
+    private func customer(_ ref: String, in state: AppState) async throws -> DemoCustomer {
+        let customers = try await state.makeClient().demoCustomers()
+        return try XCTUnwrap(customers.first { $0.externalRef == ref })
     }
 
     // MARK: Session
@@ -250,7 +262,7 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(childProfile.requiresGuardianSession)
         let notice = try await childSession.consent.currentNotice()
         do {
-            _ = try await childSession.consent.giveConsent(noticeId: notice.id, purposeIds: GuardianConsentView.purposeIds(notice))
+            _ = try await childSession.consent.giveConsent(noticeId: notice.id, purposeIds: analyticsOnly(notice))
             XCTFail("expected the guardian rule to refuse the grant")
         } catch let error as ConsentAPIError {
             XCTAssertEqual(error.status, 422)
@@ -262,7 +274,7 @@ final class JourneyTests: XCTestCase {
         let guardianProfile = try await guardian.consent.me()
         XCTAssertTrue(guardianProfile.isActingAsGuardian)
         XCTAssertFalse(guardianProfile.requiresGuardianSession)
-        let granted = try await guardian.consent.giveConsent(noticeId: notice.id, purposeIds: GuardianConsentView.purposeIds(notice))
+        let granted = try await guardian.consent.giveConsent(noticeId: notice.id, purposeIds: analyticsOnly(notice))
         XCTAssertEqual(granted.map(\.purposeCode), ["analytics"])
 
         let check = try await client.checkConsent(externalRef: child, purposeCode: "analytics")
@@ -293,5 +305,134 @@ final class JourneyTests: XCTestCase {
         } catch let error as ConsentClientError {
             guard case .invalidRequest = error else { return XCTFail("unexpected \(error)") }
         }
+    }
+
+    // MARK: Branding: GET /organization
+
+    func testDemoBackendAnswersOrganization() async throws {
+        let org = try await client.organization()
+        XCTAssertEqual(org, Organization(slug: "demo", name: "Demo Bank", reType: .bank))
+        XCTAssertEqual(org, Organization.fallback)
+
+        let raw = backend.handle(method: "GET", url: client.endpoint("/organization"), headers: [:], body: Data())
+        XCTAssertEqual(raw.status, 200)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: raw.body) as? [String: String])
+        XCTAssertEqual(json, ["slug": "demo", "name": "Demo Bank", "re_type": "Bank"])
+    }
+
+    func testEndpointKeepsTheOrganisationPath() {
+        let multiOrg = SessionServerClient(serverURL: URL(string: "https://demo.example/o/onfi-demo-nbfc")!, urlSession: .shared)
+        XCTAssertEqual(multiOrg.endpoint("/organization").absoluteString, "https://demo.example/o/onfi-demo-nbfc/organization")
+        XCTAssertEqual(multiOrg.endpoint("/demo-customers").absoluteString, "https://demo.example/o/onfi-demo-nbfc/demo-customers")
+        let plain = SessionServerClient(serverURL: URL(string: "http://localhost:8787")!, urlSession: .shared)
+        XCTAssertEqual(plain.endpoint("/session").absoluteString, "http://localhost:8787/session")
+    }
+
+    @MainActor
+    func testOrganizationFallsBackWhenTheServerIsUnreachable() async {
+        let state = AppState(configuredSessionServerURL: "not a url", demoBackend: backend)
+        XCTAssertEqual(state.mode, .sessionServer)
+        await state.loadOrganization() // makeClient() throws for an invalid URL
+        XCTAssertEqual(state.organization, .fallback)
+        XCTAssertEqual(state.brand, Brand.of(.bank))
+    }
+
+    // MARK: App flow: sign-in, first-run consent, Home/Offers marketing switch, Privacy
+
+    @MainActor
+    func testFirstRunShowsUntilTheCustomerHasAnyConsentHistory() async throws {
+        let state = AppState(configuredSessionServerURL: nil, demoBackend: backend)
+        XCTAssertEqual(state.mode, .inAppDemo)
+        await state.loadOrganization()
+        XCTAssertEqual(state.organization.name, "Demo Bank")
+        let asha = try await customer(adult, in: state)
+
+        try await state.signIn(customer: asha, actingAs: .dataPrincipal)
+        XCTAssertTrue(state.showFirstRun) // never consented
+        XCTAssertEqual(state.firstName, "Asha")
+        XCTAssertEqual(state.avatarInitials, "A")
+        XCTAssertFalse(state.isGuardianSession)
+        XCTAssertFalse(state.isMinorSignedInAsChild)
+        state.finishFirstRun() // "Not now" records nothing
+        XCTAssertFalse(state.showFirstRun)
+
+        // Home's nudge and the Offers tab: the check says no, "Turn on" grants marketing only, the check says yes.
+        let session = try XCTUnwrap(state.signedIn)
+        var check = try await MarketingConsent.check(session)
+        XCTAssertFalse(check.allowed)
+        try await MarketingConsent.turnOn(session)
+        check = try await MarketingConsent.check(session)
+        XCTAssertTrue(check.allowed)
+        XCTAssertEqual(check.ledgerHash?.count, 64)
+        let active = try await session.consent.listConsents(activeOnly: true)
+        XCTAssertEqual(active.map(\.purposeCode), ["marketing"])
+
+        // Privacy: turning the switch off withdraws; a withdrawn consent still counts as history.
+        _ = try await session.consent.withdrawConsent(id: active[0].id, reason: "")
+        check = try await MarketingConsent.check(session)
+        XCTAssertFalse(check.allowed)
+
+        await state.signOut()
+        XCTAssertNil(state.signedIn)
+        XCTAssertNil(state.customer)
+        try await state.signIn(customer: asha, actingAs: .dataPrincipal)
+        XCTAssertFalse(state.showFirstRun)
+    }
+
+    @MainActor
+    func testMinorSignsInAsChildOrAsGuardian() async throws {
+        let state = AppState(configuredSessionServerURL: nil, demoBackend: backend)
+        let kabir = try await customer(child, in: state)
+        XCTAssertTrue(kabir.actsThroughGuardian)
+
+        try await state.signIn(customer: kabir, actingAs: .dataPrincipal)
+        XCTAssertTrue(state.showFirstRun)
+        XCTAssertTrue(state.isMinorSignedInAsChild) // first run shows the guardian warning instead of switches
+        XCTAssertEqual(state.firstName, "Kabir")
+        let childSession = try XCTUnwrap(state.signedIn)
+        do {
+            try await MarketingConsent.turnOn(childSession)
+            XCTFail("expected the guardian rule to refuse the grant")
+        } catch let error as ConsentAPIError {
+            XCTAssertTrue(error.isGuardianRequired)
+            XCTAssertEqual(ErrorText.describe(error, firstName: state.firstName),
+                           "A parent or guardian must give consent for Kabir (DPDP Act s.9).")
+        }
+        await state.signOut()
+
+        try await state.signIn(customer: kabir, actingAs: .guardian)
+        XCTAssertTrue(state.isGuardianSession)
+        XCTAssertFalse(state.isMinorSignedInAsChild)
+        let guardian = try XCTUnwrap(state.signedIn)
+        let notice = try await guardian.consent.currentNotice()
+        let granted = try await guardian.consent.giveConsent(noticeId: notice.id, purposeIds: notice.purposes.map(\.id))
+        XCTAssertEqual(granted.count, 3)
+    }
+
+    func testEveryRightsFormFilesThroughTheSDK() async throws {
+        let session = try await signIn(adult)
+        var input = RightsFormInput()
+        input.note = "Everything you hold"
+        input.fieldName = "Address line 1"
+        input.newValue = "12 MG Road"
+        input.reason = "Closed my account"
+        input.grievance = "My erasure request is late"
+        input.nomineeName = "Meera Rao"
+        input.relationship = "Sister"
+        input.nomineePhone = "98123 45678"
+
+        for kind in RightsKind.allCases {
+            XCTAssertTrue(input.isComplete(for: kind), "\(kind)")
+            let filed = try await session.consent.fileDataRequest(input.submission(for: kind))
+            XCTAssertEqual(filed.status, .received)
+            XCTAssertEqual(filed.channel, .app)
+        }
+        let requests = try await session.consent.listDataRequests()
+        XCTAssertEqual(requests.count, 6) // five filed + the seeded WhatsApp erasure request
+        let correction = try XCTUnwrap(requests.first { $0.requestType == .correction })
+        XCTAssertEqual(correction.details["fields"]?["address_line_1"]?.stringValue, "12 MG Road")
+        let nomination = try XCTUnwrap(requests.first { $0.requestType == .nomination })
+        XCTAssertEqual(nomination.details["nominee_phone"]?.stringValue, "+919812345678")
+        XCTAssertEqual(RequestDisplay.channelText(requests.first { $0.channel == .whatsapp }?.channel), "via WhatsApp")
     }
 }

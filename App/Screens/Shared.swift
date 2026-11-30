@@ -4,10 +4,11 @@ import SwiftUI
 
 /// User-facing text for errors from the SDK and from the session server.
 enum ErrorText {
-    static func describe(_ error: Error) -> String {
+    /// - Parameter firstName: the signed-in customer's first name, for the guardian-required message.
+    static func describe(_ error: Error, firstName: String? = nil) -> String {
         switch error {
         case let error as ConsentAPIError:
-            if error.isGuardianRequired { return "A parent or guardian must give this consent. (\(error.status): \(error.message))" }
+            if error.isGuardianRequired { return guardianRequired(firstName: firstName) }
             if let capability = error.missingCapability { return "This session lacks the \(capability.rawValue) capability." }
             return "Consenzy answered \(error.status): \(error.message)"
         case let error as ConsentClientError:
@@ -18,37 +19,24 @@ enum ErrorText {
             return error.localizedDescription
         }
     }
-}
 
-extension Date {
-    var shortDate: String { formatted(date: .abbreviated, time: .omitted) }
-    var shortDateTime: String { formatted(date: .abbreviated, time: .shortened) }
-}
-
-extension JSONValue {
-    /// A compact display string for scalar JSON values.
-    var displayText: String {
-        switch self {
-        case .string(let s): return s
-        case .number(let n): return n == n.rounded() ? String(Int(n)) : String(n)
-        case .bool(let b): return b ? "true" : "false"
-        case .null: return "null"
-        case .array, .object:
-            let data = (try? JSONEncoder.consentDataMaster().encode(self)) ?? Data()
-            return String(data: data, encoding: .utf8) ?? ""
-        }
+    /// DPDP s.9: only a parent or lawful guardian can consent for a child.
+    static func guardianRequired(firstName: String?) -> String {
+        let name = (firstName?.isEmpty == false) ? firstName! : "this customer"
+        return "A parent or guardian must give consent for \(name) (DPDP Act s.9)."
     }
 }
 
-/// A label/value row for evidence and metadata.
+/// A label/value row for session details.
 struct FieldRow: View {
     let label: String
     let value: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(verbatim: value).font(.callout.monospaced()).textSelection(.enabled)
+            Text(verbatim: label).font(AppFont.caption).foregroundColor(Palette.secondaryText)
+            Text(verbatim: value).font(.system(size: 14).monospaced()).foregroundColor(Palette.text).textSelection(.enabled)
         }
+        .padding(.vertical, 2)
     }
 }

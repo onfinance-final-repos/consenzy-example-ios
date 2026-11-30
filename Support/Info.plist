@@ -16,6 +16,10 @@
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>ConsenzySessionServerURL</key>
+	<!-- Default session server URL (build setting CONSENZY_SESSION_SERVER_URL in project.yml). Empty means the app
+	     starts in In-app demo mode; a launch argument -ConsenzySessionServerURL <url> overrides it. -->
+	<string>$(CONSENZY_SESSION_SERVER_URL)</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
